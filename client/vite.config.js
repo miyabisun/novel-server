@@ -28,10 +28,11 @@ export default defineConfig({
     },
   },
   test: {
+    environment: 'happy-dom',
+    pool: 'threads',
+    maxWorkers: 4,
     include: ['src/**/*.test.{js,ts}'],
-    // A test of the page says `@vitest-environment jsdom`. The components' styles are in its
-    // document: getComputedStyle tells what they set. jsdom applies no @media rule, so the page
-    // has the styles of a window 800px or wider.
+    // The components' styles are in the document: getComputedStyle tells what they set.
     css: true,
   },
 })

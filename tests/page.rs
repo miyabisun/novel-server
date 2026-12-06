@@ -1,13 +1,14 @@
 //! The page of the real binary in a real browser, for what only a browser's engine shows: the
 //! layout of a 400px window (the `@media` rules), sizes and boxes, the colours the theme
 //! resolves to, the focus ring the keyboard brings, the manifest the browser reads and the icon
-//! it draws. The rest of the page is tested in jsdom (client/src/*.test.ts).
+//! it draws. The rest of the page is tested in happy-dom (client/src/**/*.test.{js,ts}).
 //!
-//! One browser and one server: the tests run one after another, in the order they are written.
-//! The server serves the page built in client/build; its API is answered in the page
-//! (tests/support/api.js), so that nothing reaches a novel site. `cargo test --test page --
-//! <words>` runs the tests whose titles hold any of the words; `--skip <words>` leaves those
-//! out.
+//! One browser and one server: tests run in parallel (up to four concurrent `BrowserContext`s
+//! inside that single browser), each on an isolated page in a phone's window of 400 by 800 in
+//! the dark. The server serves the page built in client/build; its API is answered in the page
+//! (tests/support/api.js), so that nothing reaches a novel site. Set `CHROME_CDP_URL=ws://...`
+//! to reuse an already running `chrome-headless-shell`. `cargo test --test page -- <words>`
+//! runs the tests whose titles hold any of the words; `--skip <words>` leaves those out.
 #![allow(clippy::unwrap_used)] // helpers outside #[test] fns
 use serde_json::{json, Value};
 use std::{
@@ -18,11 +19,17 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio::sync::Semaphore;
 
-use browser::{free_port, Page, AGAIN, TRIES};
+use browser::{free_port, Browser, Page, AGAIN, TRIES};
 
 #[path = "support/browser.rs"]
 mod browser;
+#[path = "support/cdp.rs"]
+mod cdp;
+
+/// Maximum number of concurrent `BrowserContext`s sharing the single browser process.
+const CONCURRENCY: usize = 4;
 
 type Run = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// A test: its title, and what it does on the page of the server.
@@ -531,7 +538,7 @@ async fn maskable_icon(page: Arc<Page>, server: Arc<Server>) {
     );
 }
 
-/// The tests, in the order they run.
+/// The tests, run concurrently across isolated `BrowserContext`s (up to `CONCURRENCY`).
 const TESTS: &[Test] = &[
     test!(
         "nav shows novel + 3-letter site labels and hamburger without overflow",
@@ -617,27 +624,42 @@ async fn main() -> std::process::ExitCode {
     }
     let began = Instant::now();
     let server = Arc::new(Server::start().await);
-    let page = Arc::new(Page::start(&[PAGE_JS, API_JS]).await);
+    let browser = Arc::new(Browser::start().await);
+    let limit = Arc::new(Semaphore::new(CONCURRENCY));
+
+    let mut handles = Vec::with_capacity(tests.len());
+    for &(title, test) in &tests {
+        let server = Arc::clone(&server);
+        let browser = Arc::clone(&browser);
+        let limit = Arc::clone(&limit);
+        handles.push(tokio::spawn(async move {
+            let _permit = limit.acquire_owned().await.unwrap();
+            let page = Arc::new(browser.new_page(&[PAGE_JS, API_JS]).await);
+            // each test begins in an isolated BrowserContext on the app document (which carries
+            // the viewport meta tag for mobile layout), in a phone's window of 400 by 800 in the
+            // dark
+            page.open(&server.url("/")).await;
+            page.look("dark", 400, 800, true).await;
+            let started = Instant::now();
+            let ran = tokio::spawn(test(Arc::clone(&page), Arc::clone(&server))).await;
+            let took = started.elapsed().as_secs_f64();
+            page.close().await;
+            (title, ran, took)
+        }));
+    }
+
     let mut failed = Vec::new();
-    for (title, test) in &tests {
-        // each test begins on a page of no state, in a phone's window of 400 by 800 in the dark
-        page.open(&server.url("/")).await;
-        page.js("localStorage.clear(); sessionStorage.clear();", Value::Null)
-            .await;
-        page.look("dark", 400, 800, true).await;
-        let began = Instant::now();
-        let ran = tokio::spawn(test(page.clone(), server.clone())).await;
-        let took = began.elapsed().as_secs_f64();
+    for handle in handles {
+        let (title, ran, took) = handle.await.unwrap();
         match ran {
             Ok(()) => println!("test {title} ... ok ({took:.2}s)"),
             Err(error) => {
                 println!("test {title} ... FAILED: {}", said(&*error.into_panic()));
-                failed.push(*title);
+                failed.push(title);
             }
         }
     }
-    let page = Arc::try_unwrap(page).ok().unwrap();
-    page.close().await;
+    Arc::try_unwrap(browser).ok().unwrap().close().await;
     drop(server);
     let seconds = began.elapsed().as_secs_f64();
     let count = tests.len();

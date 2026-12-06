@@ -46,13 +46,13 @@ bin/dev
 
 commit 前に、次の順で手元で通します。GitHub Actions は tag の release ビルドだけを行います。
 
-1. `cd client && npm test && npm run build && cd ..`: 画面の試験 (jsdom) と、`cargo test` の画面の試験が開くbuild
+1. `cd client && npm test && npm run build && cd ..`: 画面の試験 (happy-dom) と、`cargo test` の画面の試験が開くbuild
 2. `cargo fmt --check`・`cargo clippy --all-targets --all-features -- -D warnings`
 3. `cargo test`: Rustの試験と、実binaryの画面を実際のbrowserで測る試験 (`tests/page.rs`)
 
-画面の試験は2層です。配置・大きさ・実際の色・manifestとiconのように、browserのengineでしか確かめられない物だけを `tests/page.rs` に書き、ほかは `client/src/*.test.ts` (vitest + jsdom) に書きます。
-`tests/page.rs` は、Chrome for Testingの`chrome-headless-shell`と同じ版の`chromedriver`を`bin/browser`で `${XDG_CACHE_HOME:-~/.cache}/chrome-for-testing/<版>/` へ取り (初回だけnetworkへ出ます)、W3C WebDriverで操縦します。
-browserは1つで、試験は書いた順に1本ずつ流れます。serverとchromedriverはOSが選んだ空きportで起こし、DBは一時directoryに置きます。APIの応答はpageの中の偽物 (`tests/support/api.js`) が返し、小説サイトへは届きません。
+画面の試験は2層です。配置・大きさ・実際の色・manifestとiconのように、browserのengineでしか確かめられない物だけを `tests/page.rs` に書き、ほかは `client/src/**/*.test.{js,ts}` (vitest + happy-dom) に書きます。
+`tests/page.rs` は、Chrome for Testingの`chrome-headless-shell`を`bin/browser`で `${XDG_CACHE_HOME:-~/.cache}/chrome-for-testing/<バージョン>/` へ取り (初回だけnetworkへ出ます)、Chrome DevTools Protocol (CDP WebSocket) で直接操縦します。
+browserは1つで、試験ごとに独立した `BrowserContext` を最大4並列で回します。環境変数 `CHROME_CDP_URL=ws://...` を指定すると、起動済みの `chrome-headless-shell` へ接続して再利用できます。serverはOSが選んだ空きportで起こし、DBは一時directoryに置きます。APIの応答はpageの中の偽物 (`tests/support/api.js`) が返し、小説サイトへは届きません。
 `bin/browser` の試験は `python3 bin/test_browser.py` です。
 
 | コマンド | 説明 |
@@ -60,7 +60,7 @@ browserは1つで、試験は書いた順に1本ずつ流れます。serverとch
 | `cd client && npm install && npm run build` | フロントエンドセットアップ + ビルド |
 | `cd client && npm run fmt` | フロントエンドコードフォーマット (oxfmt) |
 | `cd client && npm run lint` | フロントエンド lint (oxlint) |
-| `cd client && npm test` | 画面の試験 (vitest + jsdom) |
+| `cd client && npm test` | 画面の試験 (vitest + happy-dom) |
 | `cargo run` | 開発サーバー起動 |
 | `cargo run --release` | 本番サーバー起動 |
 | `cargo build --release` | リリースビルド |

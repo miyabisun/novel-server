@@ -27,9 +27,10 @@ utoipa-swagger-ui = { version = "9", features = ["axum"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
+tokio-tungstenite = "0.30.0"
 
-# The page in a real browser: its own runner runs the tests one after another. The path is
-# named so that the image build, which copies src/ without tests/, still reads the manifest.
+# The page in a real browser: its own runner shares one browser across parallel contexts. The path
+# is named so that the image build, which copies src/ without tests/, still reads the manifest.
 [[test]]
 name = "page"
 path = "tests/page.rs"

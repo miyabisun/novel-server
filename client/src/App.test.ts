@@ -1,5 +1,4 @@
-// @vitest-environment jsdom
-// The page in jsdom: the header and the theme choice, found by role and name and worked with
+// The page in happy-dom: the header and the theme choice, found by role and name and worked with
 // events fired at them. The server answers from the stand-in below. What only a browser's
 // engine shows (the 400px layout, the colours, the manifest and its icon) is tested in
 // tests/page.rs.
